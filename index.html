@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Финансы и Займы</title>
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    :root {
+      --bg: var(--tg-theme-bg-color, #17212b);
+      --card: var(--tg-theme-secondary-bg-color, #232e3c);
+      --text: var(--tg-theme-text-color, #ffffff);
+      --hint: var(--tg-theme-hint-color, #8e9ba8);
+      --accent: var(--tg-theme-button-color, #2ea6ff);
+    }
+    body {
+      margin: 0; padding: 16px;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      background-color: var(--bg); color: var(--text);
+    }
+    .tabs {
+      display: grid; grid-template-columns: 1fr 1fr; gap: 8px;
+      background: var(--card); padding: 4px; border-radius: 12px; margin-bottom: 16px;
+    }
+    .tab-btn {
+      border: none; padding: 10px; border-radius: 9px; font-weight: 600; font-size: 14px;
+      background: transparent; color: var(--hint); cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--accent); color: #ffffff;
+    }
+    .header-cards { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 16px; }
+    .card { background: var(--card); border-radius: 14px; padding: 14px; }
+    .label { font-size: 12px; color: var(--hint); margin-bottom: 4px; }
+    .val-inc { font-size: 18px; font-weight: 700; color: #4cd964; }
+    .val-exp { font-size: 18px; font-weight: 700; color: #ff5e5e; }
+    .box { background: var(--card); border-radius: 14px; padding: 16px; margin-bottom: 16px; }
+    .row {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 10px 0; border-bottom: 1px solid rgba(255,255,255,0.06);
+    }
+    .row:last-child { border-bottom: none; }
+    .history-item {
+      background: var(--card); border-radius: 12px; padding: 12px;
+      margin-bottom: 8px; display: flex; justify-content: space-between; align-items: center;
+    }
+    h3 { margin: 0 0 12px 0; font-size: 16px; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+
+  <div class="tabs">
+    <button class="tab-btn active" id="btn-tab-main" onclick="switchTab('main')">📊 Расходы</button>
+    <button class="tab-btn" id="btn-tab-debts" onclick="switchTab('debts')">🤝 Займы и долги</button>
+  </div>
+
+  <!-- ВКЛАДКА 1: ДОХОДЫ И РАСХОДЫ -->
+  <div id="view-main">
+    <div class="header-cards">
+      <div class="card">
+        <div class="label">Доходы</div>
+        <div class="val-inc" id="total-income">0</div>
+      </div>
+      <div class="card">
+        <div class="label">Расходы</div>
+        <div class="val-exp" id="total-expense">0</div>
+      </div>
+    </div>
+
+    <div class="box">
+      <h3>Расходы по категориям</h3>
+      <canvas id="catChart" height="200"></canvas>
+      <div id="category-breakdown" style="margin-top: 14px;"></div>
+    </div>
+  </div>
+
+  <!-- ВКЛАДКА 2: ЗАЙМЫ И ДОЛГИ -->
+  <div id="view-debts" class="hidden">
+    <div class="header-cards">
+      <div class="card">
+        <div class="label">Мне должны</div>
+        <div class="val-inc" id="total-owed-to-me">0</div>
+      </div>
+      <div class="card">
+        <div class="label">Я должен</div>
+        <div class="val-exp" id="total-i-owe">0</div>
+      </div>
+    </div>
+
+    <div class="box">
+      <h3>🟢 Кто должен мне (я дал в долг)</h3>
+      <div id="list-owed-to-me">Пока пусто</div>
+    </div>
+
+    <div class="box">
+      <h3>🔴 Кому должен я (я занял)</h3>
+      <div id="list-i-owe">Пока пусто</div>
+    </div>
+  </div>
+
+  <h3>История операций</h3>
+  <div id="history-list">Загрузка данных...</div>
+
+  <script>
+    window.switchTab = function(tab) {
+      document.getElementById("view-main").classList.toggle("hidden", tab !== "main");
+      document.getElementById("view-debts").classList.toggle("hidden", tab !== "debts");
+      document.getElementById("btn-tab-main").classList.toggle("active", tab === "main");
+      document.getElementById("btn-tab-debts").classList.toggle("active", tab === "debts");
+    };
+  </script>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-app.js";
+    import { getDatabase, ref, onValue } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-database.js";
+
+    const tg = window.Telegram.WebApp;
+    tg.expand();
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyAp5FVNsгQY9YjEQ75pbncrn18HkoUyXXg",
+      authDomain: "my-finance-tracker-bot.firebaseapp.com",
+      databaseURL: "https://my-finance-tracker-bot-default-rtdb.firebaseio.com",
+      projectId: "my-finance-tracker-bot",
+      storageBucket: "my-finance-tracker-bot.firebasestorage.app",
+      messagingSenderId: "242766955110",
+      appId: "1:242766955110:web:0706b17719fc4fe92363a7",
+      measurementId: "G-Z1M3GDF2BL"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const db = getDatabase(app);
+    const userId = tg.initDataUnsafe?.user?.id || "test_user";
+    const txRef = ref(db, `users/${userId}/transactions`);
+
+    let chartInstance = null;
+
+    onValue(txRef, (snapshot) => {
+      const data = snapshot.val();
+      const listEl = document.getElementById("history-list");
+      const breakdownEl = document.getElementById("category-breakdown");
+      const owedToMeEl = document.getElementById("list-owed-to-me");
+      const iOweEl = document.getElementById("list-i-owe");
+
+      listEl.innerHTML = "";
+      breakdownEl.innerHTML = "";
+
+      if (!data) {
+        listEl.innerHTML = "<div class='card'>Пока нет записей. Отправьте голосовое боту!</div>";
+        return;
+      }
+
+      let totalInc = 0;
+      let totalExp = 0;
+      const catTotals = {};
+      const givenMap = {};
+      const takenMap = {};
+
+      const items = Object.values(data).reverse();
+
+      const typeNames = {
+        debt_given: "Дал в долг",
+        debt_taken: "Занял у",
+        debt_repaid_to_me: "Вернул мне долг",
+        debt_repaid_by_me: "Я вернул долг"
+      };
+
+      items.forEach(item => {
+        const amt = Number(item.amount) || 0;
+        const person = (item.person || "Без имени").trim();
+
+        if (item.type === "income") {
+          totalInc += amt;
+        } else if (item.type === "expense") {
+          totalExp += amt;
+          catTotals[item.category] = (catTotals[item.category] || 0) + amt;
+        } else if (item.type === "debt_given") {
+          givenMap[person] = (givenMap[person] || 0) + amt;
+        } else if (item.type === "debt_repaid_to_me") {
+          givenMap[person] = (givenMap[person] || 0) - amt;
+        } else if (item.type === "debt_taken") {
+          takenMap[person] = (takenMap[person] || 0) + amt;
+        } else if (item.type === "debt_repaid_by_me") {
+          takenMap[person] = (takenMap[person] || 0) - amt;
+        }
+
+        let title = item.category;
+        let color = "#ff5e5e";
+        let sign = "-";
+
+        if (item.type === "income") {
+          color = "#4cd964"; sign = "+";
+        } else if (item.type in typeNames) {
+          title = `${typeNames[item.type]}: ${person}`;
+          color = (item.type === "debt_given" || item.type === "debt_repaid_by_me") ? "#ff9500" : "#5ac8fa";
+          sign = "";
+        }
+
+        listEl.innerHTML += `
+          <div class="history-item">
+            <div>
+              <div style="font-weight:600;">${title}</div>
+              <div style="font-size:12px; color:var(--hint);">${item.comment || ""} • ${item.date}</div>
+            </div>
+            <div style="font-weight:700; color:${color};">${sign}${amt.toLocaleString()}</div>
+          </div>
+        `;
+      });
+
+      document.getElementById("total-income").innerText = `+${totalInc.toLocaleString()}`;
+      document.getElementById("total-expense").innerText = `-${totalExp.toLocaleString()}`;
+
+      let sumOwedToMe = 0;
+      let htmlOwedToMe = "";
+      for (const [name, balance] of Object.entries(givenMap)) {
+        if (balance > 0) {
+          sumOwedToMe += balance;
+          htmlOwedToMe += `<div class="row"><span>👤 ${name}</span><strong style="color:#4cd964;">${balance.toLocaleString()}</strong></div>`;
+        }
+      }
+      owedToMeEl.innerHTML = htmlOwedToMe || "<div style='color:var(--hint); font-size:14px;'>Никто не должен</div>";
+      document.getElementById("total-owed-to-me").innerText = sumOwedToMe.toLocaleString();
+
+      let sumIOwe = 0;
+      let htmlIOwe = "";
+      for (const [name, balance] of Object.entries(takenMap)) {
+        if (balance > 0) {
+          sumIOwe += balance;
+          htmlIOwe += `<div class="row"><span>👤 ${name}</span><strong style="color:#ff5e5e;">${balance.toLocaleString()}</strong></div>`;
+        }
+      }
+      iOweEl.innerHTML = htmlIOwe || "<div style='color:var(--hint); font-size:14px;'>Долгов нет</div>";
+      document.getElementById("total-i-owe").innerText = sumIOwe.toLocaleString();
+
+      const labels = Object.keys(catTotals);
+      const values = Object.values(catTotals);
+
+      labels.forEach(cat => {
+        const pct = totalExp > 0 ? ((catTotals[cat] / totalExp) * 100).toFixed(1) : 0;
+        breakdownEl.innerHTML += `
+          <div class="row">
+            <span>${cat} <small style="color:var(--hint);">(${pct}%)</small></span>
+            <strong>${catTotals[cat].toLocaleString()}</strong>
+          </div>
+        `;
+      });
+
+      const ctx = document.getElementById("catChart").getContext("2d");
+      if (chartInstance) chartInstance.destroy();
+      chartInstance = new Chart(ctx, {
+        type: "doughnut",
+        data: {
+          labels: labels,
+          datasets: [{
+            data: values,
+            backgroundColor: ["#2ea6ff", "#ff9500", "#af52de", "#ff3b30", "#34c759", "#5ac8fa"],
+            borderWidth: 0
+          }]
+        },
+        options: {
+          plugins: { legend: { position: "bottom", labels: { color: "#ffffff" } } }
+        }
+      });
+    });
+  </script>
+</body>
+</html>
